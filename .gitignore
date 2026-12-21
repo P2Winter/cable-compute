@@ -1,0 +1,19 @@
+# Publish only the source kit. Runtime state, datasets, models and local environments stay out.
+*
+!/.gitignore
+!/README.md
+!/GUIDE.md
+!/SKILL.md
+!/ASSISTANT.txt
+!/LICENSE
+!/requirements.txt
+!/start.py
+!/cable.py
+!/engine.py
+!/learning.py
+!/queueing.py
+!/link.py
+!/test_cable.py
+!/agents/
+!/agents/openai.yaml
+!/banner.svg

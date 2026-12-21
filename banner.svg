@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 312" width="1280" height="312" role="img" aria-labelledby="title desc">
+  <title id="title">Cable Compute</title>
+  <desc id="desc">Three computers linked to one queue over a local network.</desc>
+  <defs>
+    <pattern id="dots" width="26" height="26" patternUnits="userSpaceOnUse">
+      <circle cx="13" cy="13" r="1.4" fill="#344657"/>
+    </pattern>
+    <linearGradient id="haze"><stop stop-color="#101c29"/><stop offset="1" stop-color="#101c29" stop-opacity="0"/></linearGradient>
+    <linearGradient id="signal"><stop stop-color="#72ebc3"/><stop offset="1" stop-color="#bef264"/></linearGradient>
+  </defs>
+  <rect width="1280" height="312" rx="22" fill="#101c29"/>
+  <rect x="580" y="10" width="683" height="292" fill="url(#dots)"/>
+  <rect x="570" width="266" height="312" fill="url(#haze)"/>
+  <g font-family="Arial, Helvetica, sans-serif">
+    <text x="74" y="81" fill="#a9edba" font-size="19" font-weight="bold" letter-spacing="4">ETHERNET  +  WI-FI</text>
+    <text x="68" y="176" font-size="83" font-weight="bold" letter-spacing="-4" fill="#f4f9fc">Cable Compute</text>
+    <text x="73" y="238" font-size="30" fill="#c0cdda">One queue for the computers you own.</text>
+  </g>
+  <g fill="none" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">
+    <g stroke="url(#signal)">
+      <path d="M864 156 H922 Q947 156 947 130 V95 Q947 66 975 66 H1083"/>
+      <path d="M864 156 H922 Q947 156 947 182 V217 Q947 246 975 246 H1083"/>
+    </g>
+    <path d="M864 156 H1083" stroke="#95ef91"/>
+    <g stroke="#101c29" stroke-width="4" fill="#f0fff2">
+      <circle cx="947" cy="156" r="10"/><circle cx="1012" cy="66" r="8"/><circle cx="1012" cy="246" r="8"/>
+    </g>
+    <rect x="766" y="106" width="106" height="100" rx="24" fill="#72ebc3" stroke="#72ebc3"/>
+    <path d="M794 137 H844 M794 156 H832 M794 175 H820" stroke="#101c29" stroke-width="8"/>
+    <g stroke="#dce7ef" stroke-width="4" fill="#101c29">
+      <rect x="1081" y="38" width="91" height="52" rx="6"/>
+      <path d="M1127 90 V100 M1106 100 H1148"/>
+      <rect x="1081" y="127" width="91" height="52" rx="6"/>
+      <path d="M1069 182 H1184 L1176 187 H1077 Z"/>
+      <rect x="1081" y="225" width="91" height="42" rx="9"/>
+    </g>
+    <path d="M1098 245 H1124" stroke="#baf872" stroke-width="4"/>
+    <circle cx="1155" cy="245" r="4" fill="#baf872"/>
+    <path d="M1110 66 L1121 76 L1142 55 M1110 154 L1121 164 L1142 143" stroke="#baf872" stroke-width="5"/>
+  </g>
+</svg>
