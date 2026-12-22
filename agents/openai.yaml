@@ -1,4 +1,4 @@
 interface:
   display_name: "Cable Compute"
-  short_description: "Share CPU and GPU work across PCs and Macs"
+  short_description: "Share CPU and GPU work across Windows, macOS and Linux"
   default_prompt: "Use $cable-compute to connect my PC and Mac, run a small test, and show me which machine did each job."
