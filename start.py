@@ -47,10 +47,12 @@ def menu():
   5   Train one model together
   6   Forget a worker
   7   Compare eight independent models
+  8   Live dashboard
+  9   Discover nearby helpers
   q   Quit
 """)
     while True:
-        choice = input("Choose 1-7 or q > ").strip().lower()
+        choice = input("Choose 1-9 or q > ").strip().lower()
         if choice == "q":
             return
         if choice == "1":
@@ -64,6 +66,13 @@ def menu():
                 flags.append("--gpu")
             if input("Accept media if FFmpeg is installed? [y/N] ").lower() == "y":
                 flags.append("--media")
+            if input("Allow training alongside file jobs? [y/N] ").lower() == "y":
+                flags.append("--overlap")
+            if (
+                input("Announce a temporary label on this private LAN? [y/N] ").lower()
+                == "y"
+            ):
+                flags.append("--announce")
             run("worker", *flags)
         elif choice in ("3", "6"):
             alias = input("Short alias, for example blue > ").strip()
@@ -72,6 +81,10 @@ def menu():
             run("status", "--gpu")
         elif choice == "5":
             run("demo", "--cluster", "--device", "auto", "--shards", "auto")
+        elif choice == "8":
+            run("status", "--dashboard", "--gpu")
+        elif choice == "9":
+            run("discover")
         elif choice == "7":
             run("demo", "--cluster", "--device", "auto", "--trials", "8")
 

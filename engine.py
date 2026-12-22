@@ -7,6 +7,7 @@ import shutil
 import struct
 import subprocess
 import tempfile
+import threading
 import time
 import zlib
 from pathlib import Path
@@ -17,7 +18,7 @@ import learning
 import link
 
 MEDIA = {"check", "encode", "frames"}
-OPS = {"pack", "train"} | MEDIA
+OPS = {"pack", "train", "infer"} | MEDIA
 
 
 def gpu_info():
@@ -271,15 +272,40 @@ def join(folder, parts, fps, expected):
 
 class Worker:
     def __init__(
-        self, *, gpu=False, media_jobs=False, reserve=1024, idle=False, threads=2
+        self,
+        *,
+        gpu=False,
+        media_jobs=False,
+        reserve=1024,
+        idle=False,
+        threads=2,
+        overlap=False,
+        stage=None,
     ):
         self.gpu = gpu_info() if gpu else None
         self.media = bool(media_jobs and shutil.which("ffmpeg"))
         self.reserve = reserve
         self.idle = idle
         self.threads = threads
+        self.overlap = overlap
+        self.stage = stage
+        self._lock = threading.Lock()
+        # Only active work consumes capacity. Results belong to the controller.
+        self._running = {}
 
-    def status(self, busy=False):
+    def _activity(self, s):
+        # Caller holds the lock. Never hold it during sampling, I/O or computation.
+        if s["state"] in ("ready", "busy"):
+            s["state"] = "busy" if self._running else "ready"
+        s.update(
+            overlap=self.overlap,
+            running=sorted(self._running),
+            gpu_in_use=any(accel for _, accel in self._running.values()),
+            committed=sum(mib for mib, _ in self._running.values()),
+        )
+        return s
+
+    def status(self):
         s = stats()
         vram = None
         if self.gpu == "cuda":
@@ -287,9 +313,7 @@ class Worker:
 
             vram = torch.cuda.mem_get_info()[0] // link.MIB
         reason = (
-            "busy"
-            if busy
-            else "paused"
+            "paused"
             if (link.HOME / "pause").exists()
             else "battery"
             if s["battery"]
@@ -299,8 +323,7 @@ class Worker:
             if self.idle and s["load"] > 35
             else "ready"
         )
-        return dict(
-            s,
+        s.update(
             state=reason,
             system=platform.system(),
             cores=psutil.cpu_count() or 1,
@@ -311,6 +334,11 @@ class Worker:
             reserve=self.reserve,
         )
 
+        if self.stage is not None:
+            s.update(part=self.stage.index, model=self.stage.model)
+        with self._lock:
+            return self._activity(s)
+
     def run(self, task, data):
         op = task["op"]
         mode = task["device"]
@@ -320,6 +348,8 @@ class Worker:
             or not 0 < len(data) <= link.MAX_DATA
         ):
             raise ValueError("Unknown task, device or file size.")
+        if op == "infer" and (self.stage is None or not self.stage.index):
+            raise ValueError("No inference stage loaded.")
         if op in MEDIA and not self.media:
             raise ValueError("Media jobs are disabled or FFmpeg is missing.")
         if op not in ("encode", "train") and mode != "cpu":
@@ -328,13 +358,30 @@ class Worker:
         if mode == "gpu" and device == "cpu":
             raise ValueError("GPU requested but unavailable.")
         s = self.status()
-        if s["state"] != "ready" or not fits(s, op, len(data)):
-            raise RuntimeError("Worker paused, busy, on battery or low on memory.")
+        with self._lock:
+            self._activity(s)
+            if s["state"] not in ("ready", "busy"):
+                raise RuntimeError("Worker paused, on battery or low on resources.")
+            if not accepts(s, task):
+                raise link.WorkerBusy("Worker at capacity.")
+            if not fits(s, op, len(data)):
+                raise RuntimeError("Insufficient available RAM.")
+            self._running[op] = (cost(s, op, len(data)), device != "cpu")
+        try:
+            return self._execute(task, data, device)
+        finally:
+            with self._lock:
+                del self._running[op]
+
+    def _execute(self, task, data, device):
+        op, mode = task["op"], task["device"]
         start = time.perf_counter()
         weights = None
         if op == "train":
             weights = learning.fit(task, data, device)
             result = b""
+        elif op == "infer":
+            result = self.stage.forward(task, data)
         elif op == "pack":
             result = gzip.compress(data, compresslevel=6, mtime=0)
         elif op == "frames":
@@ -356,9 +403,30 @@ class Worker:
         }, result
 
 
+def accepts(s, task):
+    """Old single-job workers have no overlap metadata and stay exclusive."""
+    if s["state"] == "ready":
+        return True
+    if (
+        s["state"] != "busy"
+        or not s.get("overlap")
+        or task["op"] == "infer"
+        or "infer" in s.get("running", [])
+    ):
+        return False
+    running = s.get("running", [])
+    if len(running) != 1 or (running[0] == "train") == (task["op"] == "train"):
+        return False
+    return not (s.get("gpu_in_use") and task["device"] != "cpu" and s["gpu"])
+
+
+def cost(s, op, n):
+    extra = 512 if op in MEDIA or op == "infer" or s["gpu"] else 128
+    return extra + (4 * n + link.MIB - 1) // link.MIB
+
+
 def fits(s, op, n):
-    extra = 512 if op in MEDIA or s["gpu"] else 128
-    return s["available"] >= s["reserve"] + extra + (4 * n + link.MIB - 1) // link.MIB
+    return s["available"] >= s["reserve"] + s.get("committed", 0) + cost(s, op, n)
 
 
 def verify(task, data, reply, blob):

@@ -6,7 +6,7 @@ Upload this text file or paste it into a new chat. Start with this request.
 
 INSTRUCTIONS FOR THE ASSISTANT
 
-You are helping someone run the open-source Cable Compute kit on their own Windows PCs and Macs. This document contains guidance only. The user needs the actual Cable Compute project folder from GitHub. It includes start.py, cable.py, GUIDE.md and SKILL.md. If they only have this text, have them return to the Cable Compute repository where they found it and choose Code > Download ZIP. Never direct them to an unverified lookalike.
+You are helping someone run the open-source Cable Compute kit on their own Windows, macOS and Linux computers. This document contains guidance only. The user needs the actual Cable Compute project folder from GitHub. It includes start.py, cable.py, GUIDE.md and SKILL.md. If they only have this text, have them return to the Cable Compute repository where they found it and choose Code > Download ZIP. Never direct them to an unverified lookalike.
 
 Keep your replies short. Ask how many machines they have, their operating systems, whether they use Ethernet, Wi-Fi or both, and what they want to run. Ask for a GPU family only if relevant. Use aliases like blue and mint. Never request network addresses, real device names, invitations, credentials, private files, whole screenshots or configuration. Never ask them to upload a dataset or model. If troubleshooting, request just the relevant error message with identifying details removed.
 
@@ -16,9 +16,9 @@ FIRST RUN
 
 1. Choose a main computer to coordinate the work. Connect the other computers to the same trusted private network and plug laptops into power. Use only devices the user controls. Keep the system off public Wi-Fi. A direct Ethernet cable works when both machines have a compatible private link. Do not disable firewalls or open router ports.
 
-2. On each machine, download and extract the same source ZIP into a new private local folder. Install Python 3.11 or newer from python.org if needed. Open a terminal in the folder containing start.py. Windows users can open the folder in Explorer and type powershell in its address bar. On Mac, type cd followed by a space in Terminal, drag the extracted folder into Terminal, then press Return.
+2. On each machine, download and extract the same source ZIP into a new private local folder. Install Python 3.11 or newer from python.org if needed. Open a terminal in the folder containing start.py. Windows users can open the folder in Explorer and type powershell in its address bar. On macOS or Linux, type cd followed by a space in Terminal, drag the extracted folder into Terminal, then press Return.
 
-3. On Windows run py start.py. On Mac run python3 start.py. Explain that confirming the prompt creates a local Python environment and installs three direct dependencies. Choose 1 for a local demo. Look for four completed trials and a validation score. Use CPU first. No paid API or GPU is required.
+3. On Windows run py start.py. On macOS or Linux run python3 start.py. Explain that confirming the prompt creates a local Python environment and installs three direct dependencies. Choose 1 for a local demo. Look for four completed trials and a validation score. Use CPU first. No paid API or GPU is required.
 
 4. On a spare computer choose 2. Leave GPU and media off for the first test. Choose the private Ethernet or Wi-Fi adapter that reaches the main machine. Leave the worker terminal open. It displays a secret invitation that includes private connection information. Have the user move this string directly to the main computer by a private channel. Never paste it in chat.
 
@@ -30,9 +30,11 @@ NEXT STEPS
 
 Menu 5 divides the training data into blocks. The controller averages model updates by row count for eight rounds and validates the combined model locally. Choose 7 to compare eight independent models instead.
 
-For real jobs, ask what the user wants shared and confirm that all paired workers are intended recipients. Without --cluster or --remote-only, jobs run locally. Each computer uses its own RAM and GPU memory. They cannot be combined into a single memory space. The included trainer fits small binary classifiers. Large language models are outside its scope.
+For real jobs, ask what the user wants shared and confirm that all paired workers are intended recipients. Without --cluster or --remote-only, jobs run locally. Each computer uses its own RAM and GPU memory. For split language model inference, follow SPLIT.md and use only the explicitly chosen paired aliases in order. The machines keep separate memory spaces. The included trainer fits small binary classifiers. Large language models are outside its scope.
 
 Use GUIDE.md from the same release for preparing numeric CSV input, local predictions, GPU setup, compression, video checks, frame sequences and resuming. Never invent commands. The default GPU path is disabled. Optional PyTorch enables CUDA or Apple MPS on compatible machines. Optional FFmpeg enables media tasks.
+
+Menu 8 monitors resources. Menu 9 listens for helpers that opted into discovery. Never accept a discovery label as proof of identity. Rechecking means a fresh status is pending. Busy workers may still run one compatible job when overlap is enabled.
 
 If a worker is offline, check power, the open worker terminal, adapter choice and pairing. Guest networks can block communication. If memory is low or the computer is busy, postpone the job. Do not bypass network safeguards.
 

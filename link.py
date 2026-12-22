@@ -32,6 +32,14 @@ VERSION = "CC1"
 ALIAS = re.compile(r"[a-z][a-z0-9_-]{0,19}")
 
 
+class PairingError(ValueError):
+    """The worker identity or session does not match the saved invite."""
+
+
+class WorkerBusy(ValueError):
+    """The authenticated worker has no capacity for this task right now."""
+
+
 def lan(address):
     ip = ipaddress.IPv4Address(address)
     a, b, *_ = ip.packed
@@ -222,13 +230,15 @@ def request(code, body, data=b""):
         if not secrets.compare_digest(
             hashlib.sha256(sock.getpeercert(True)).digest(), pin
         ):
-            raise ValueError("Identity changed. Pair the intended worker again.")
+            raise PairingError("Identity changed. Pair the intended worker again.")
         sock.sendall(secret)
         if exact(sock, 1, time.monotonic() + 5) != b"+":
-            raise ValueError("Pairing refused.")
+            raise PairingError("Pairing refused.")
         send(sock, {"job": job, "task": body}, data)
         status = body["op"] == "status"
         reply, blob = receive(sock, 0 if status else MAX_REPLY, 8 if status else 420)
+        if reply.get("job") == job and reply.get("error") == "busy":
+            raise WorkerBusy("Worker already handling a conflicting task.")
         if (
             reply.get("job") != job
             or "error" in reply
@@ -249,6 +259,7 @@ class Handler(socketserver.BaseRequestHandler):
                 if not secrets.compare_digest(
                     exact(sock, 16, time.monotonic() + 5), server.secret
                 ):
+                    sock.sendall(b"-")
                     return
                 sock.sendall(b"+")
                 packet, data = receive(sock, MAX_DATA, 90)
@@ -261,16 +272,13 @@ class Handler(socketserver.BaseRequestHandler):
                     return
                 try:
                     if task == {"op": "status"} and not data:
-                        result, blob = server.worker.status(server.busy.locked()), b""
-                    elif server.busy.acquire(False):
-                        try:
-                            result, blob = server.worker.run(task, data)
-                            print("Completed", result["op"], flush=True)
-                        finally:
-                            server.busy.release()
+                        result, blob = server.worker.status(), b""
                     else:
-                        raise RuntimeError("Busy")
+                        result, blob = server.worker.run(task, data)
+                        print("Completed", result["op"], flush=True)
                     send(sock, {"job": job, "result": result}, blob)
+                except WorkerBusy:
+                    send(sock, {"job": job, "error": "busy"})
                 except (
                     OSError,
                     ValueError,
@@ -296,7 +304,6 @@ class Server(socketserver.ThreadingTCPServer):
         self.ctx, pin = identity()
         self.secret = secrets.token_bytes(16)
         self.worker = worker
-        self.busy = threading.Lock()
         self.slots = threading.BoundedSemaphore(4)
         super().__init__(address, Handler)
         self.code = invite(*self.server_address, pin, self.secret)

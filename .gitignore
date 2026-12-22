@@ -17,3 +17,13 @@
 !/agents/
 !/agents/openai.yaml
 !/banner.svg
+!/model.py
+!/discovery.py
+!/dashboard.py
+!/test_public.py
+!/SPLIT.md
+!/start.command
+!/start.cmd
+!/.github/
+!/.github/workflows/
+!/.github/workflows/checks.yml

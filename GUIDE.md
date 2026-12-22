@@ -4,6 +4,20 @@
 
 Run these examples from the extracted folder. Replace `python` with `py` on Windows or `python3` on macOS. Python 3.11 or later is required. The launcher keeps dependencies in a local `.venv`. If you manage Python yourself, install `requirements.txt` in an isolated environment and use `python cable.py` with the same arguments.
 
+## Platform setup
+
+Windows, macOS and Linux use the same Python sources and session format. Install a 64-bit Python 3.11 or newer with TLS 1.3 support. Run setup separately on each machine. Copying an existing virtual environment across systems can break dependencies.
+
+| System | Start in the source folder | Optional features |
+| --- | --- | --- |
+| Windows | `py start.py` or `start.cmd` | CUDA with a supported PyTorch build |
+| macOS | `python3 start.py` or `sh start.command` | Native arm64 Python and MPS on supported Apple silicon |
+| Linux | `python3 start.py` or `sh start.command` | CPU, optional CUDA, terminal dashboard over a local shell |
+
+On Windows, if the Python launcher cannot find your installation, use `.\start.cmd` with the same arguments. The launcher also checks Python on PATH.
+
+On Linux, install the distribution's venv support if Python cannot create the environment. On Debian or Ubuntu this is typically `python3-venv`. Tk is optional. On systems with no graphical display use `python3 start.py status --watch`. Laptops must stay awake and plugged in. This portable worker leaves OS sleep preferences alone. Media work requires FFmpeg on the participating computers.
+
 ## Connections
 
 Pick one controller. Plug laptops into power. Use machines you control on a trusted private network. An Ethernet cable, a switch or a home Wi-Fi router can carry the same jobs. Wired and wireless machines can mix if they can reach each other. An isolated guest network usually prevents that.
@@ -21,6 +35,12 @@ Use another alias per helper, up to 16. Use short lowercase aliases beginning wi
 
 A worker started with `--loopback` accepts a local test on the same machine. This tests the protocol only. It cannot demonstrate a multi-computer speedup.
 
+### Optional discovery
+
+On a trusted private subnet, choose announcements in menu 2 or use `python start.py worker --announce`. The selected adapter broadcasts a temporary session label every two seconds on UDP port 49762. Network observers can see the source address. The beacon contains no invite, job data or computer name. It stops with the worker.
+
+Choose menu 9 or `python start.py discover` on the controller. It listens for five seconds, lists distinct labels and marks matches to saved sessions. Labels can be imitated. Compare with the intended helper in person and pair with the private invite. If broadcasts are blocked, manual pairing still works. No broadcast is needed for normal jobs.
+
 ### Trust and privacy
 
 - Copy the invite directly between your own devices using a private channel. It contains the endpoint, certificate fingerprint and a random session secret. Anyone with it and network access can submit supported jobs to the helper. Keep it out of chats, logs and screenshots.
@@ -33,7 +53,13 @@ A worker started with `--loopback` accepts a local test on the same machine. Thi
 
 The status line shows logical CPU count, sampled system load, available and total system RAM, and enabled accelerators. CUDA reports free VRAM. MPS shares system memory. A dash means the GPU backend is disabled or unavailable. Use `status --gpu` to probe the controller. A remote worker reports only the backend it enabled when launched. Use `status --watch` in another terminal for repeated readings. No sensor history is uploaded.
 
-Each machine takes one job at a time in this queue. After the initial assignments, the next available machine takes another job. A fast helper can do more work. Hardware and network overhead vary. One small file stays on one machine. Try multiple independent jobs.
+Menu 8 opens the live dashboard. `python start.py status --dashboard` opens the same view and falls back to a terminal monitor if Tk is absent. Each row shows a local alias, operating system, sampled CPU, free and total RAM, GPU backend and current worker operations. The controller row tracks work started from the dashboard. Work launched in other processes affects system load. The dashboard never displays an invite.
+
+Start one training run and one file or media run in this window. **Try sample** and **Train CSV** both combine updates into one model. **Join PNGs** uses sorted RGB PNGs at 30 fps in batches of eight. For other frame rates, batch sizes or independent trials, use the commands below. Each job creates its own new run directory under the destination you select. Keep the window open until it finishes. The dashboard reports fresh job counts and stores details in each run's summary.json.
+
+Jobs use the controller alone unless **Include paired helpers** is checked. Confirm the list of trusted helpers for each job. Any eligible helper on that list may receive the input. Choose which job type may use a GPU before starting work. The other type uses CPU. In the menu, option 8 enables GPU detection. To enable it from the command line, add `--gpu` to `status --dashboard`.
+
+The default is one active job per helper. After the initial assignments, the next available machine takes another job. A fast helper can do more work. Hardware and network overhead vary. One small file stays on one machine. Try multiple independent jobs.
 
 | Control | Effect |
 | --- | --- |
@@ -45,7 +71,15 @@ Each machine takes one job at a time in this queue. After the initial assignment
 | `worker --idle` | Decline new work if sampled CPU load exceeds 35%. |
 | `pause` and `resume` | Pause or enable new tasks on this machine. Current work can finish. |
 
-Run a single controller queue per computer for predictable limits. Workers check power and available RAM again before each job. A detected battery-only state blocks new jobs. Unknown power readings do not guarantee AC power. Memory estimates and thread hints are soft limits. The controller still needs room for its input, network transfers, validation and outputs. Pause workers before competing production work. Neither an idle CPU nor free VRAM proves a GPU is idle.
+Use `worker --overlap --media` to allow a training task alongside a compression, frame or video task on one worker. Launch two controller jobs with different output folders to use both slots. A second training task, a second file task and simultaneous GPU requests are declined. Split inference has exclusive use of a worker. Completed work frees capacity even when the controller retains many old receipts. Older worker versions stay single-job.
+
+For example, start `python start.py demo --remote-only --trials 16` in one terminal and `python start.py check clip.mp4 --remote-only` in another. Both commands can use every eligible paired helper. Compare the activity column while they run. These are short examples, so one may finish before the next starts.
+
+Keep a single controller queue for predictable limits unless you deliberately enable overlap. Workers check power and available RAM again before each job. A detected battery-only state blocks new jobs. Unknown power readings do not guarantee AC power. Memory estimates and thread hints are soft limits. The controller still needs room for its input, network transfers, validation and outputs. Pause workers before competing production work. Neither an idle CPU nor free VRAM proves a GPU is idle.
+
+## Split inference
+
+[Split a Llama decoder across computers](SPLIT.md) to keep different layers on different machines. Run inference with explicit, ordered helper aliases. The classifier training commands below use a separate data-parallel workflow.
 
 ## Training
 
@@ -75,7 +109,7 @@ For predictions, omit the label column. The output contains a probability and a 
 
 ### GPU opt-in
 
-The default math backend is NumPy on CPU. For an eligible NVIDIA GPU or Apple silicon Mac, use the [official PyTorch installer](https://pytorch.org/get-started/locally/) for your operating system and hardware. Install into this kit's environment after the first launch. In the supplied install command replace the leading pip executable with `.\.venv\Scripts\python.exe -m pip` on Windows or `.venv/bin/python -m pip` on macOS. Keep the correct package index for your hardware. Restart the worker and pair its fresh session.
+The default math backend is NumPy on CPU. For an eligible NVIDIA GPU or Apple silicon Mac, use the [official PyTorch installer](https://pytorch.org/get-started/locally/) for your operating system and hardware. Install into this kit's environment after the first launch. In the supplied install command replace the leading pip executable with `.\.venv\Scripts\python.exe -m pip` on Windows or `.venv/bin/python -m pip` on macOS or Linux. Keep the correct package index for your hardware. Restart the worker and pair its fresh session.
 
 ```sh
 python start.py worker --gpu
@@ -107,6 +141,8 @@ python start.py frames stills --fps 24 --chunk 4 --cluster
 
 Each invocation creates a new folder under `runs` unless you choose a fresh `--out` destination. Keep it private. A plan records input digests. Individual receipts identify assignment, elapsed time and outputs. The final `summary.json` separates fresh work, reused jobs and rejected workers. Model weights and scores stay in the run folder.
 
+- **Rechecking** means a probe failed. No stale sample can authorize work. The watch view counts consecutive misses across refreshes. A one-time status check retries twice with short delays. One fresh success clears the count. An authentication failure asks for pairing immediately.
+- **Busy** means an active task occupies capacity. Live status stays available during work. Conflicting requests can be reassigned to eligible machines. Runs with several rounds can reuse a recovered helper on a later round. Check any rejected result before starting a new run.
 - **Offline or changed identity** — Verify the helper is still open, plugged in and reachable on the chosen private interface. Restarting changes its invite. Pair again with the same alias.
 - **No eligible machines** — Check pause state, available memory, battery, CPU threshold, media enablement and the requested device. Omit `--cluster` for a local baseline.
 - **Interrupted run** — Wait for work in flight to finish. Repeat the original command with `--continue-run experiment` in place of `--out experiment`. Keep inputs and job settings unchanged. The runner validates stored receipts and reuses completed jobs. A lost reply may lead to recomputation. A changed or corrupt result calls for a fresh directory.

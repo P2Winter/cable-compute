@@ -28,7 +28,57 @@ def arguments(argv=None):
         action="store_true",
         help="Decline new jobs when CPU use exceeds 35 percent",
     )
+    worker.add_argument(
+        "--overlap",
+        action="store_true",
+        help="Allow one training and one file job concurrently",
+    )
+    worker.add_argument(
+        "--announce",
+        action="store_true",
+        help="Advertise a temporary label on this private link",
+    )
+    worker.add_argument(
+        "--stage", type=Path, help="Local decoder stage folder for split inference"
+    )
+    sub.add_parser("discover", help="Listen for nearby helpers for five seconds")
+    split = sub.add_parser(
+        "split", help="Partition a local Llama checkpoint into CPU stages"
+    )
+    split.add_argument("out", type=Path)
+    split.add_argument("--parts", type=int, default=2)
+    origin = split.add_mutually_exclusive_group(required=True)
+    origin.add_argument(
+        "--source", type=Path, help="Local config.json and SafeTensors folder"
+    )
+    origin.add_argument(
+        "--example",
+        action="store_true",
+        help="Generate a tiny random decoder for testing",
+    )
+    generate = sub.add_parser(
+        "generate", help="Run greedy inference across selected stages"
+    )
+    generate.add_argument("first", type=Path, help="Local part-00")
+    generate.add_argument(
+        "--via",
+        nargs="+",
+        default=[],
+        metavar="ALIAS",
+        help="One paired alias per next stage",
+    )
+    generate.add_argument("--steps", type=int, default=8)
+    inputs = generate.add_mutually_exclusive_group(required=True)
+    inputs.add_argument("--tokens", type=int, nargs="+", metavar="ID")
+    inputs.add_argument(
+        "--tokenizer",
+        type=Path,
+        help="Local tokenizer.json, read the prompt interactively",
+    )
     status = sub.add_parser("status", help="Check registered machines")
+    status.add_argument(
+        "--dashboard", action="store_true", help="Open the local live dashboard"
+    )
     status.add_argument("--watch", action="store_true")
     for p in (worker, status):
         p.add_argument(
@@ -99,7 +149,7 @@ def arguments(argv=None):
         or not 256 <= getattr(a, "reserve", 1024) <= 10**6
     ):
         cli.error("Use 1 to 32 threads and reserve at least 256 MiB.")
-    if getattr(a, "out", None) and a.continue_run:
+    if getattr(a, "out", None) and getattr(a, "continue_run", None):
         cli.error("Choose a new output or continue an existing one.")
     return a
 
@@ -255,6 +305,50 @@ def files(a, pool, folder):
 
 def dispatch(a):
     op = a.op
+    if op == "discover":
+        import discovery
+
+        print("Listening for nearby helpers for five seconds...")
+        labels = discovery.discover()
+        known = {discovery.tag(code): name for name, code in link.peers().items()}
+        for label in labels:
+            print(
+                "  Helper",
+                label,
+                " | ",
+                "matches saved label for " + known[label]
+                if label in known
+                else "pair privately with this helper",
+            )
+        if not labels:
+            print("No announcements heard. Manual pairing still works.")
+        return
+    if op in ("split", "generate"):
+        import model
+
+        if op == "split":
+            model.split(a.source, a.out, a.parts)
+            return
+        tokens = a.tokens
+        if a.tokenizer:
+            try:
+                from tokenizers import Tokenizer
+            except ImportError:
+                raise ValueError(
+                    "Install the optional tokenizers package or provide --tokens."
+                ) from None
+            try:
+                tokenizer = Tokenizer.from_file(str(a.tokenizer))
+                tokens = tokenizer.encode(input("Prompt > ")).ids
+            except Exception as exc:
+                raise ValueError("Could not use the local tokenizer.") from exc
+        result = model.generate(
+            model.Stage(a.first), a.via, link.peers() if a.via else {}, tokens, a.steps
+        )
+        print("Generated IDs", *result)
+        if a.tokenizer:
+            print(tokenizer.decode(result))
+        return
     if op == "pair":
         code = getpass.getpass(
             "Paste the private worker invite here (hidden): "
@@ -284,7 +378,16 @@ def dispatch(a):
     gpu = getattr(a, "gpu", False) or (
         not remote and getattr(a, "device", "cpu") != "cpu"
     )
+    stage = None
+    if op == "worker" and a.stage:
+        import model
+
+        stage = model.Stage(a.stage)
+        if stage.index == 0:
+            raise ValueError("Keep the first stage on the controller.")
     worker = engine.Worker(
+        stage=stage,
+        overlap=getattr(a, "overlap", False),
         gpu=gpu,
         media_jobs=getattr(a, "media", True),
         reserve=getattr(a, "reserve", 1024),
@@ -295,7 +398,12 @@ def dispatch(a):
         if not 1024 <= a.port <= 65535:
             raise ValueError("Choose a port from 1024 through 65535.")
         host = link.LOCAL if a.loopback else link.select_adapter()
-        with link.Server((host, a.port), worker) as server:
+        import discovery
+
+        with (
+            link.Server((host, a.port), worker) as server,
+            discovery.announce(server.code, a.announce),
+        ):
             q.describe("worker", worker.status())
             print(
                 "Private session invite | share only with your controller", flush=True
@@ -305,16 +413,31 @@ def dispatch(a):
             server.serve_forever()
         return
     if op == "status":
-        while True:
-            print(time.strftime("\n  Cable Compute   %H:%M:%S"))
-            q.Pool(worker, link.peers())
-            if not a.watch:
+        if a.dashboard:
+            import dashboard
+
+            worker.overlap = True
+            if dashboard.open_window(worker, run_jobs):
                 return
+            print("Graphical display unavailable. Starting the terminal monitor.")
+            a.watch = True
+        if not a.watch:
+            q.Pool(worker, link.peers())
+            return
+        for states in q.watch(worker):
+            print(time.strftime("\n  Cable Compute   %H:%M:%S"))
+            for name, state in states.items():
+                q.describe(name, state)
             time.sleep(5)
     entries = link.peers() if a.cluster or remote else {}
     if (a.cluster or remote) and not entries:
         raise ValueError("Pair a helper first, or omit cluster flags for local work.")
-    pool = q.Pool(worker, entries, remote)
+    return run_jobs(a, worker, entries)
+
+
+def run_jobs(a, worker, entries):
+    op = a.op
+    pool = q.Pool(worker, entries, a.remote_only)
     if a.continue_run and not (a.continue_run / "plan.json").is_file():
         raise ValueError("Select a previous run directory with a plan.")
     folder = (

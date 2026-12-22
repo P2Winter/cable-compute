@@ -37,35 +37,68 @@ def exclusive(folder):
         yield
 
 
-def snapshot(code, worker):
+def snapshot(code, worker, attempts=3, misses=0):
+    """Retry transport errors only. A failed sample never schedules work."""
+    for attempt in range(attempts):
+        try:
+            return _snapshot(code, worker)
+        except link.PairingError:
+            return {"state": "pairing"}
+        except OSError:
+            misses = min(3, misses + 1)
+            if attempt + 1 < attempts:
+                time.sleep(0.25 * (attempt + 1))
+        except (ValueError, TypeError, KeyError, RecursionError):
+            return {"state": "invalid"}
+    return {"state": "offline" if misses >= 3 else "rechecking", "misses": misses}
+
+
+def _snapshot(code, worker):
     if code is None:
         return worker.status()
-    try:
-        s = link.request(code, {"op": "status"})[0]
-        if (
-            s["system"] not in ("Darwin", "Windows", "Linux")
-            or s["gpu"] not in ("cuda", "mps", None)
-            or s["state"]
-            not in ("ready", "memory", "battery", "paused", "busy", "active")
-            or type(s["media"]) is not bool
-            or any(
-                type(s[k]) is not int or not 0 <= s[k] <= 10**9
-                for k in ("cores", "threads", "load", "available", "total", "reserve")
-            )
-            or (
-                s["vram"] is not None
-                and (type(s["vram"]) is not int or not 0 <= s["vram"] < 10**9)
-            )
-        ):
-            raise ValueError("Invalid status.")
-        return s
-    except (OSError, ValueError, TypeError, KeyError, RecursionError):
-        return {"state": "offline"}
+    s = link.request(code, {"op": "status"})[0]
+    if (
+        s["system"] not in ("Darwin", "Windows", "Linux")
+        or s["gpu"] not in ("cuda", "mps", None)
+        or s["state"] not in ("ready", "memory", "battery", "paused", "busy", "active")
+        or type(s["media"]) is not bool
+        or any(
+            type(s[k]) is not int or not 0 <= s[k] <= 10**9
+            for k in ("cores", "threads", "load", "available", "total", "reserve")
+        )
+        or (
+            s["vram"] is not None
+            and (type(s["vram"]) is not int or not 0 <= s["vram"] < 10**9)
+        )
+    ):
+        raise ValueError("Invalid status.")
+    active = s.get("running", [])
+    if (
+        type(s.get("overlap", False)) is not bool
+        or type(s.get("gpu_in_use", False)) is not bool
+        or type(s.get("committed", 0)) is not int
+        or not 0 <= s.get("committed", 0) <= 10**9
+        or not isinstance(active, list)
+        or len(active) > 2
+        or any(item not in engine.OPS for item in active)
+        or active
+        and s["state"] == "ready"
+        or s["load"] > 100
+        or s["available"] > s["total"]
+    ):
+        raise ValueError("Invalid worker activity.")
+    return s
 
 
 def describe(name, s):
-    if s["state"] == "offline":
-        print(f"  {name:<20} offline    Check the worker window and pairing.")
+    hints = {
+        "offline": "Three missed checks. Check power and network.",
+        "rechecking": "Waiting for a fresh reply.",
+        "pairing": "Check the worker and pair its current session.",
+        "invalid": "Invalid worker status. Check both versions.",
+    }
+    if s["state"] in hints:
+        print(f"  {name:<20} {s['state']:<11}  {hints[s['state']]}")
         return
     gpu = s["gpu"] or "-"
     if s["vram"] is not None:
@@ -74,9 +107,41 @@ def describe(name, s):
     print(
         f"  {name:<20} {s['state']:<8} {system:<8} {s['cores']:>2} CPU {s['load']:>3}%  "
         f"{s['available'] / 1024:>5.1f}/{s['total'] / 1024:.1f} GiB free  GPU {gpu}  "
-        f"media {'on' if s['media'] else 'off'}",
+        f"media {'on' if s['media'] else 'off'}"
+        + ("  overlap on" if s.get("overlap") else "")
+        + ("  stage " + str(s["part"] + 1) if type(s.get("part")) is int else "")
+        + ("  |  " + " + ".join(s["running"]) if s.get("running") else ""),
         flush=True,
     )
+
+
+def poll(worker, nodes, previous=None):
+    with ThreadPoolExecutor(max_workers=17) as executor:
+        futures = {
+            name: executor.submit(
+                snapshot,
+                code,
+                worker,
+                3 if previous is None else 1,
+                (previous or {}).get(name, {}).get("misses", 0),
+            )
+            for name, code in nodes.items()
+        }
+        return {name: f.result() for name, f in futures.items()}
+
+
+def watch(worker):
+    previous, sessions = {}, {}
+    while True:
+        nodes = {"main": None, **link.peers()}
+        unchanged = {
+            name: previous[name]
+            for name, code in nodes.items()
+            if name in previous and sessions.get(name) == code
+        }
+        previous = poll(worker, nodes, unchanged)
+        sessions = nodes
+        yield previous
 
 
 class Pool:
@@ -87,25 +152,21 @@ class Pool:
             self.nodes["main"] = None
         self.remote_only = remote_only
         self.failures = []
+        self.untrusted = set()
         self.records = []
         self.cache_count = 0
         self.lock = threading.Lock()
         self.inspect()
 
     def inspect(self):
-        with ThreadPoolExecutor(max_workers=17) as executor:
-            futures = {
-                name: executor.submit(snapshot, code, self.worker)
-                for name, code in self.nodes.items()
-            }
-            self.states = {name: f.result() for name, f in futures.items()}
+        self.states = poll(self.worker, self.nodes)
         for name, s in self.states.items():
             describe(name, s)
 
     def eligible(self, task, size):
         names = []
         for name, s in self.states.items():
-            if s["state"] != "ready" or not engine.fits(s, task["op"], size):
+            if not engine.accepts(s, task) or not engine.fits(s, task["op"], size):
                 continue
             if task["op"] in engine.MEDIA and not s["media"]:
                 continue
@@ -125,11 +186,24 @@ class Pool:
         outputs = [None] * len(items)
         pending = list(range(len(items)))
         size = max(i[2] for i in items)
+        if self.records:
+            # A subsequent round may reuse a recovered helper. Never retry invalid results.
+            refresh = {
+                name: code
+                for name, code in self.nodes.items()
+                if code
+                and name not in self.untrusted
+                and self.states[name]["state"] != "ready"
+            }
+            if refresh:
+                self.states.update(poll(self.worker, refresh, self.states))
         names = self.eligible(items[0][1], size)
         if not names:
             raise RuntimeError(
                 "No eligible machines. Check power, RAM, GPU, media support and pairing."
             )
+
+        rejected = set()
 
         def take():
             with self.lock:
@@ -200,7 +274,14 @@ class Pool:
                             raise
                         with self.lock:
                             self.failures.append(name)
-                            self.states[name] = {"state": "offline"}
+                            rejected.add(name)
+                            if isinstance(e, link.WorkerBusy):
+                                self.states[name] = {"state": "busy"}
+                            elif isinstance(e, OSError):
+                                self.states[name] = {"state": "rechecking", "misses": 1}
+                            else:
+                                self.untrusted.add(name)
+                                self.states[name] = {"state": "declined"}
                             pending.insert(0, index)
                             print(
                                 f"  {name} declined {key} ({type(e).__name__}). Reassigning.",
@@ -244,7 +325,7 @@ class Pool:
             with ThreadPoolExecutor(max_workers=len(starts)) as ex:
                 for f in as_completed([ex.submit(lane, n, i) for n, i in starts]):
                     f.result()
-            names = [n for n in names if self.states[n]["state"] == "ready"]
+            names = [n for n in names if n not in rejected]
         if pending or any(x is None for x in outputs):
             raise RuntimeError(
                 "Unfinished work. Check worker consoles, then resume this run."
